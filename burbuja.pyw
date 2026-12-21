@@ -5,6 +5,7 @@
 """MFD (Music For Devs): reproductor flotante con espectro para carpetas de música."""
 import ctypes
 import json
+import os
 import random
 import sys
 import tempfile
@@ -23,7 +24,8 @@ from PIL import Image, ImageDraw, ImageFont
 RATE = 44100
 EXTS = {".m4a", ".mp3", ".flac", ".ogg", ".opus", ".wav", ".aac", ".wma"}
 CONFIG = Path.home() / ".burbuja.json"
-W, H, LIST_H, BARS = 200, 44, 220, 21
+W, H, LIST_H, BARS = 200, 44, 200, 21
+LIST_W = 330  # la lista es más ancha para que quepan los nombres
 PEEK = 18  # franja que queda a la vista cuando está escondida
 # nombre: (color izquierdo, color derecho)
 THEMES = {"humo": ((34, 36, 40), (52, 55, 62)),
@@ -358,7 +360,7 @@ class App:
         caps = ctypes.windll.gdi32.GetDeviceCaps
         px_per_cm = caps(dc, 8) / (caps(dc, 4) / 10)  # ancho en píxeles / ancho físico
         ctypes.windll.user32.ReleaseDC(0, dc)
-        self.scale = px_per_cm * 4 / W
+        self.scale = px_per_cm * 4 / W * float(os.environ.get("MFD_ZOOM", 1))  # MFD_ZOOM: para capturas
         self.w, self.h = self.px(W), self.px(H)
         left, top, right = screen_area(0, 0)
         x = saved.get("x", (left + right - self.w) // 2)
@@ -374,10 +376,10 @@ class App:
         self.popup.overrideredirect(True)
         self.popup.attributes("-topmost", True)
         self.popup.attributes("-alpha", 0.96)
-        self.listbox = tk.Listbox(self.popup, fg="#ffffff", selectbackground="#ffffff",
-                                  font=("Segoe UI", -max(10, self.px(10))), borderwidth=8,
+        self.listbox = tk.Listbox(self.popup, fg="#e4e6ec", selectbackground="#8fb4ff",
+                                  font=("Segoe UI", -max(10, self.px(10))), borderwidth=0,
                                   relief="flat", highlightthickness=0, activestyle="none")
-        self.listbox.pack(fill="both", expand=True)
+        self.listbox.pack(fill="both", expand=True, padx=self.px(6), pady=self.px(6))
         self.listbox.bind("<Double-Button-1>", lambda e: self.pick())
         self.listbox.bind("<Return>", lambda e: self.pick())
         self.paint_list()
@@ -453,8 +455,10 @@ class App:
 
     def paint_list(self):
         left, right = THEMES[self.theme]
-        dark = "#%02x%02x%02x" % tuple(int(c * 0.62) for c in left)
-        self.listbox.config(bg=dark, selectforeground=dark)
+        base = tuple(int(c * 0.78) for c in left)
+        dark = "#%02x%02x%02x" % base
+        self.popup.config(bg=dark)
+        self.listbox.config(bg=dark, selectforeground="#14161c")
 
     def next_theme(self):
         names = list(THEMES)
@@ -509,7 +513,8 @@ class App:
 
     def place_list(self):
         if self.open:
-            self.popup.geometry(f"{self.w}x{self.px(LIST_H)}+{self.root.winfo_x()}"
+            width = self.px(LIST_W)
+            self.popup.geometry(f"{width}x{self.px(LIST_H)}+{self.root.winfo_x() + (self.w - width) // 2}"
                                 f"+{self.root.winfo_y() + self.h + self.px(4)}")
 
     # ---------- reproducción ----------
@@ -564,6 +569,8 @@ class App:
         return path.title if isinstance(path, Online) else path.stem.rsplit(" [", 1)[0]
 
     def show(self, text):
+        if len(text) > 30 and " - " in text:
+            text = text.split(" - ", 1)[1]  # si no cabe, solo el título sin el artista
         self.title = text if len(text) <= 30 else text[:29] + "…"
         self.cache = {k: v for k, v in self.cache.items() if not (isinstance(k, tuple) and k[0] == "text")}
 
@@ -647,7 +654,9 @@ class App:
             return
         px, py = self.root.winfo_pointerxy()
         x, y = px - self.root.winfo_rootx(), py - self.root.winfo_rooty()
-        inside = 0 <= x < self.w and 0 <= y < self.h + self.px(4 + LIST_H)
+        edge = (self.px(LIST_W) - self.w) // 2
+        inside = (-edge <= x < self.w + edge and self.h <= y < self.h + self.px(4 + LIST_H)) or \
+                 (0 <= x < self.w and 0 <= y < self.h)
         now = time.time()
         if inside:
             self.visited, self.left_at = True, now
